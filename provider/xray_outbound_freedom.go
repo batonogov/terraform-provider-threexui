@@ -550,8 +550,12 @@ func flattenFreedomFinalRules(list []any) []any {
 		if v, ok := m["ip"].([]any); ok {
 			entry["ip"] = v
 		}
-		if v, ok := m["blockDelay"].(string); ok {
-			entry["block_delay"] = v
+		delay, _ := m["blockDelay"].(string)
+		if delay == "" {
+			delay, _ = m["delay"].(string)
+		}
+		if delay != "" {
+			entry["block_delay"] = delay
 		}
 		out = append(out, entry)
 	}
