@@ -99,6 +99,7 @@ resource "threexui_inbound_client" "client_a" {
 
 | Versión de 3x-ui | Estado |
 | --- | --- |
+| v3.12.0 | Probado |
 | v3.11.0 | Probado |
 | v3.10.2 | Probado |
 | v3.10.0 | Probado |

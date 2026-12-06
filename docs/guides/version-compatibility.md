@@ -26,9 +26,10 @@ The provider officially supports every released patch across all supported 3x-ui
 <!-- sync-versions:begin -->
 | 3x-ui version | Status | Notes |
 | --- | --- | --- |
+| v3.12.0 | Tested | Xray-core v26.11.9: the legacy `reverse` section no longer runs and unencrypted outbounds to private ranges are refused; multi-device WireGuard, a built-in MCP server and WeCom alerts are not modeled yet. See the v3.12.x notes below. |
 | v3.11.0 | Tested | Kernel AmneziaWG and ranged client keepalive, per-client host bindings, SNI pools, host ordering, and Xray-core v26.10.21; fresh panels generate random first-user credentials. |
-| v3.10.2 | Tested | |
-| v3.10.0 | Tested | |
+| v3.10.2 | Tested | Patch release on the v3.10.x API surface; review the v3.10.x template and protocol migrations before upgrading. |
+| v3.10.0 | Tested | DNS/routing Lua scripts, DNS server IDs, private-CA outbound TLS, and xray-core v26.10.10 template migrations. |
 | v3.9.0 | Tested | Incy client customization (`subIncy*`), external-subscription User-Agent, inbound `exclude_from_sub`, weekly client renewals (`reset_weekday`); inbound updates merge instead of reverting concurrent client/enable changes; xray-core v26.9.30 with WireGuard domain-strategy and xdns finalmask migrations. |
 | v3.8.5 | Tested | Rebuilt subscription page; Xray survives a bad config (port-collision saves and enables are refused); large-fleet node sync; empty REALITY `min_client_ver` now means no minimum (xray-core v26.9.9). |
 | v3.8.0 | Tested | TUIC v5 inbounds, AmneziaWG outbounds, a Discord notification bot (10 `discord*` settings), Happ client customization (`subHapp*`), `sub_profile_mode`, xray-core v26.9.9 with one-time template migrations, and hardened installs. |
@@ -51,6 +52,27 @@ The provider models the v3.11.0 panel, host-group, client, AmneziaWG, and node-s
 Fresh v3.11.0 installations generate random first-user credentials instead of `admin`/`admin`. Read them from the first-start log or set explicit credentials with `x-ui setting -username <user> -password <pass>` before configuring the provider. The repository's Docker acceptance tasks set the test credentials automatically.
 
 Upstream details: [v3.11.0 release](https://github.com/MHSanaei/3x-ui/releases/tag/v3.11.0).
+
+## v3.12.x scope and upgrade notes
+
+The compatibility matrix tests the provider's existing resources on v3.12.0. `threexui_xray_reverse` is no longer usable: see the first upgrade note below. The following v3.12.0 additions are not exposed by the provider yet; configure them outside Terraform:
+
+- Multi-device WireGuard (`wireguardDevices` and `wgDeviceLimit` on a client). Peers stay on `threexui_inbound`, and a peer edit that omits the devices keeps them.
+- The inbound `preserveClientTraffic` switch, which keeps client usage when a scheduled inbound reset runs. An inbound update keeps the stored value.
+- New panel settings: the WeCom bot (`wechat*`), `mcpEnable`, `publicIpRefreshMinutes`, `publicIpv4Override`, `publicIpv6Detect`, `publicIpv6Override`, `networkTrafficMode`, `networkTrafficInterface`, `nodeTrafficFetchTimeout`, `restartXrayOnClientDepleted`, `externalTrafficInformInterval`, `subHwidRejectWithConfig`, `subRateLimitEnable` and `subRateLimit`. Panel settings resources merge their fields into the panel's current settings document, so values configured elsewhere are kept.
+- XHTTP `downloadSettings` and `h2Params` on inbounds, and `logLevel` on freedom final rules. Do not set them on resources managed with the typed inbound and outbound resources: a write rebuilds the section and removes them.
+- REALITY spare targets (`/panel/api/realityWatch`), client change history, HWID device bans and per-group host rules.
+
+Before upgrading a managed panel:
+
+- Remove the legacy `reverse` section from the Xray template first, and take `threexui_xray_reverse` out of your configuration. The bundled Xray-core v26.11.9 removed the legacy reverse feature, refuses to start with it and the panel does not migrate it. Use `reverse_tag` on `threexui_inbound_client` and `vless_settings` instead.
+- Xray-core v26.10.29 and later refuse an unencrypted VLESS or Trojan outbound whose server is in `100.64.0.0/10`, `198.18.0.0/15` or another non-RFC 1918 private range. With such an outbound in the Xray template the core does not start; add encryption or change the address first.
+- The same core stops at startup on a scheduled geodata section with a file that is not a `.dat`, more than 100 assets, a cron it cannot parse or an `@every` interval under one minute.
+- The panel rewrites freedom final rules once: `blockDelay` becomes `delay`. The provider reads both spellings into `final_rule.block_delay`; refresh state after the upgrade.
+- `webDomain` and `subDomain` must be bare host names. A scheme, port or path is now refused.
+- Every admin session is invalidated once, and each login now starts a fresh session. The provider logs in again on its own.
+
+Upstream details: [v3.12.0 release](https://github.com/MHSanaei/3x-ui/releases/tag/v3.12.0).
 
 ## v3.10.x scope and upgrade notes
 
@@ -161,6 +183,7 @@ Current version gates:
 - **v3.8.0+**: `threexui_sub_balancer` `member_weights` (v3.7.x discards them, so the provider fails the apply instead of storing a balancer without them); Hysteria `masquerade.x_forwarded` takes effect (older xray-core ignores it), and a salamander `final_mask` with `packetSize` is exported as the `gecko` share-link variant.
 - **v3.10.0+**: the panel rejects a salamander `final_mask` password shorter than 4 bytes on save; the provider checks it at plan time on every version.
 - **v3.11.0+**: `node_down_threshold`, `sub_host_sort_mode`, `sub_clash_remote_dns`, host-group SNI pools/CIDR counts, client host bindings, AmneziaWG kernel mode and keepalive ranges, and node `unavailable_metrics`.
+- **v3.12.0+**: freedom `final_rule.block_delay` also reads the `delay` spelling the panel migrates to; `threexui_xray_reverse` is refused by the bundled Xray-core, so its acceptance test runs only on older panels.
 
 Tests without `requireMinVersion` run on all supported versions (v3.3.0+).
 
@@ -170,13 +193,13 @@ The provider communicates with whatever 3x-ui version is running on your host. T
 
 ```bash
 # Set the 3x-ui image tag
-export THREEXUI_VERSION=v3.11.0
+export THREEXUI_VERSION=v3.12.0
 
 # Start the container
 docker compose up -d
 ```
 
-In `docker-compose.yaml`, the image tag is parameterized via `${THREEXUI_VERSION:-v3.11.0}`, so omitting the variable defaults to the latest tested version.
+In `docker-compose.yaml`, the image tag is parameterized via `${THREEXUI_VERSION:-v3.12.0}`, so omitting the variable defaults to the latest tested version.
 
 For the Terraform provider itself, use the latest release from the [Terraform Registry](https://registry.terraform.io/providers/batonogov/threexui). The single provider binary supports all 3x-ui versions listed in the compatibility table above.
 

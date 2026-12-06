@@ -780,6 +780,10 @@ func TestDriftInboundFields(t *testing.T) {
 		"-":              true, // UserId uses json:"-"
 		"fallbackParent": true, // v3.1.0 frontend-only, not persisted
 		"originNodeGuid": true, // multi-hop node attribution, not managed by provider
+		// v3.12.0 scheduled-reset switch, not modeled. An update that omits it
+		// keeps the stored value (service/inbound.go UpdateInbound), so inbound
+		// writes cannot reset it; see docs/guides/version-compatibility.md.
+		"preserveClientTraffic": true,
 	}
 
 	dir := latestSnapshotDir(t)
@@ -871,6 +875,12 @@ func TestDriftClientFields(t *testing.T) {
 		// a GET (the read side is the separate tunnelAllowedIPs projection), so
 		// it cannot round-trip through Terraform state.
 		"forwardedPorts": true, "allowedIPsByInbound": true,
+		// v3.12.0 multi-device WireGuard, managed through the panel's
+		// /clients/wireguardDevices endpoints and not modeled. Inbound Update
+		// keeps the stored clients unless FromNodeSync, and UpdateInboundClient
+		// carries omitted devices and the limit forward
+		// (service/client_inbound_apply.go), so peer edits cannot erase them.
+		"wireguardDevices": true, "wgDeviceLimit": true,
 	}
 	checkMissing(t, upstream, providerKnown, clientIntentionallySkipped,
 		"upstream Client struct has json fields not known to provider: %v")
@@ -1047,6 +1057,23 @@ func TestDriftAllSettingFields(t *testing.T) {
 		// The provider keeps panelProxy for backward compat with v3.2.0–v3.3.0
 		// panels even though v3.3.1's AllSetting struct dropped it.
 		"panelProxy": true,
+
+		// v3.12.0 additions that are not managed yet: WeCom alerts, the MCP
+		// server switch, public IP detection, network traffic accounting,
+		// node traffic timeout, restart-on-depleted, subscription rate limiting
+		// and HWID handling. UpdateAllSetting writes every field, zero values
+		// included, so panel settings resources must keep merging over the
+		// panel's document; that merge carries these keys through every write.
+		// Limitations: docs/guides/version-compatibility.md.
+		"wechatEnable": true, "wechatMode": true, "wechatWebhookURL": true,
+		"wechatToken": true, "wechatLang": true, "wechatReportEnable": true,
+		"wechatRunTime": true, "wechatEnabledEvents": true, "wechatCpu": true,
+		"wechatMemory": true, "mcpEnable": true, "publicIpRefreshMinutes": true,
+		"publicIpv6Detect": true, "publicIpv4Override": true, "publicIpv6Override": true,
+		"networkTrafficMode": true, "networkTrafficInterface": true,
+		"nodeTrafficFetchTimeout": true, "restartXrayOnClientDepleted": true,
+		"externalTrafficInformInterval": true, "subHwidRejectWithConfig": true,
+		"subRateLimitEnable": true, "subRateLimit": true,
 	}
 
 	dir := latestSnapshotDir(t)

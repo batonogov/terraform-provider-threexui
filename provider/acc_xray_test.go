@@ -741,6 +741,10 @@ func TestAccXrayBalancersBaselinesPresence(t *testing.T) {
 }
 
 func TestAccXrayReverse(t *testing.T) {
+	// Xray-core 26.11.9, bundled with 3x-ui v3.12.0, removed the legacy reverse
+	// feature: applying the resource stops the panel's core.
+	requireBelowVersion(t, "v3.12.0")
+
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
