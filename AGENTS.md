@@ -132,7 +132,10 @@
   (validated at plan time); freedom final rules read `blockDelay` first, then the
   `delay` spelling xray-core 26.11.9 migrated to, and `block_delay` belongs only
   on `action = "block"` rules; Xray-core 26.11.9 removed legacy `reverse`, so
-  `threexui_xray_reverse` Create/Update refuse on that core and newer.
+  `threexui_xray_reverse` Create/Update refuse on that core and newer. The
+  guard compares the release part of the version, polls through a transient
+  "Unknown" (30 × 1 s) and fails closed after that budget or on an unparseable
+  version.
 
 ## Terraform planning and secrets
 

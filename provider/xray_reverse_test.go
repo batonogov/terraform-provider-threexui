@@ -158,6 +158,55 @@ func TestXrayReverse_AllowedOnCoreV26_10_21(t *testing.T) {
 	}
 }
 
+// TestXrayReverse_RefusedOnSuffixedCoreVersion: a pre-release or custom build
+// of a release that removed legacy reverse must not slip past the guard as a
+// semver pre-release that sorts below the plain release.
+func TestXrayReverse_RefusedOnSuffixedCoreVersion(t *testing.T) {
+	for _, version := range []string{"26.11.9-rc1", "26.11.9-custom", "26.12.0-rc1"} {
+		t.Run(version, func(t *testing.T) {
+			diags, updates, _ := applyReverse(t, "create", version)
+			if updates != 0 {
+				t.Fatalf("must not write the xray template, got %d update POST(s)", updates)
+			}
+			if len(diags.Errors()) != 1 {
+				t.Fatalf("expected exactly one error diagnostic, got %v", diags)
+			}
+			if got := diags.Errors()[0].Summary(); got != "Legacy reverse is removed in Xray-core v26.11.9" {
+				t.Fatalf("unexpected summary: %q", got)
+			}
+		})
+	}
+}
+
+// TestXrayReverse_RefusedOnUnparseableCoreVersion: a version the guard cannot
+// compare fails closed, without polling (the version is known, just unknown to us).
+func TestXrayReverse_RefusedOnUnparseableCoreVersion(t *testing.T) {
+	for _, op := range []string{"create", "update"} {
+		t.Run(op, func(t *testing.T) {
+			setReverseVersionWait(t, 3, time.Millisecond)
+			diags, updates, statusCalls := applyReverse(t, op, "26.11.9.1")
+			if updates != 0 {
+				t.Fatalf("%s must not write the xray template, got %d update POST(s)", op, updates)
+			}
+			if statusCalls != 1 {
+				t.Fatalf("expected no polling on a known version, got %d status calls", statusCalls)
+			}
+			if len(diags.Errors()) != 1 {
+				t.Fatalf("expected exactly one error diagnostic, got %v", diags)
+			}
+			diagnostic := diags.Errors()[0]
+			if got := diagnostic.Summary(); got != "Cannot determine the Xray-core version" {
+				t.Fatalf("unexpected summary: %q", got)
+			}
+			for _, want := range []string{"26.11.9.1", "nothing was written"} {
+				if !strings.Contains(diagnostic.Detail(), want) {
+					t.Fatalf("detail must mention %q, got %q", want, diagnostic.Detail())
+				}
+			}
+		})
+	}
+}
+
 // TestXrayReverse_WaitsOutRestartingCore covers the panel answering "Unknown"
 // while the core restarts, e.g. after another threexui_xray_* resource in the
 // same apply rewrote the template. The guard must poll instead of failing
@@ -248,5 +297,31 @@ func TestXrayReverse_RefusedWhenCancelledWhileWaitingForCoreVersion(t *testing.T
 	}
 	if !strings.Contains(diagnostic.Detail(), "context canceled") {
 		t.Fatalf("detail must carry the cancellation cause, got %q", diagnostic.Detail())
+	}
+}
+
+// TestXrayReverse_RefusedWhenStatusUnavailable: an error other than "Unknown"
+// from the status call fails closed at once instead of polling.
+func TestXrayReverse_RefusedWhenStatusUnavailable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/panel/api/server/status" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	setReverseVersionWait(t, 3, time.Hour) // polling would hang the test
+	var diags diag.Diagnostics
+	r := &XrayReverseResource{client: newTestClient(t, srv.URL)}
+	if !r.reverseWriteRefused(context.Background(), &diags) {
+		t.Fatal("a failed status call must fail closed")
+	}
+	if len(diags.Errors()) != 1 {
+		t.Fatalf("expected exactly one error diagnostic, got %v", diags)
+	}
+	if got := diags.Errors()[0].Summary(); got != "Cannot determine the Xray-core version" {
+		t.Fatalf("unexpected summary: %q", got)
 	}
 }

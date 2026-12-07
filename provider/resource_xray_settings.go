@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -895,7 +896,14 @@ func (r *XrayReverseResource) reverseWriteRefused(ctx context.Context, diags *di
 		diags.AddError("Cannot determine the Xray-core version", err.Error()+"; nothing was written")
 		return true
 	}
-	if !semver.IsValid(version) || semver.Compare(version, "v26.11.9") < 0 {
+	// Compare the release part: a pre-release of v26.11.9 sorts below it.
+	release, _, _ := strings.Cut(version, "-")
+	if !semver.IsValid(release) {
+		diags.AddError("Cannot determine the Xray-core version",
+			fmt.Sprintf("unrecognized Xray-core version %q; nothing was written", version))
+		return true
+	}
+	if semver.Compare(release, "v26.11.9") < 0 {
 		return false
 	}
 	diags.AddError(
