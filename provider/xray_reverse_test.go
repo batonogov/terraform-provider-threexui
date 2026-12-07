@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -38,14 +39,26 @@ func reversePlanRaw(t *testing.T, schemaResp resource.SchemaResponse) tftypes.Va
 	return tftypes.NewValue(objType, vals)
 }
 
+// setReverseVersionWait overrides the reverse guard's version-polling budget
+// for the test and restores it on cleanup.
+func setReverseVersionWait(t *testing.T, attempts int, delay time.Duration) {
+	t.Helper()
+	prevAttempts, prevDelay := xrayReverseVersionAttempts, xrayReverseVersionDelay
+	xrayReverseVersionAttempts, xrayReverseVersionDelay = attempts, delay
+	t.Cleanup(func() {
+		xrayReverseVersionAttempts, xrayReverseVersionDelay = prevAttempts, prevDelay
+	})
+}
+
 // applyReverse runs Create ("create") or Update ("update") of
-// threexui_xray_reverse against a fake panel whose server status reports
-// xrayVersion, returning the diagnostics and the number of xray template
-// update POSTs the panel received.
-func applyReverse(t *testing.T, op, xrayVersion string) (diag.Diagnostics, int32) {
+// threexui_xray_reverse against a fake panel whose server status answers the
+// i-th call with xrayVersions[i], repeating the last entry forever. It returns
+// the diagnostics, the number of xray template update POSTs and the number of
+// server status calls the panel received.
+func applyReverse(t *testing.T, op string, xrayVersions ...string) (diag.Diagnostics, int32, int32) {
 	t.Helper()
 
-	var updates atomic.Int32
+	var updates, statusCalls atomic.Int32
 	var template atomic.Value
 	template.Store(map[string]any{"log": map[string]any{"loglevel": "warning"}})
 
@@ -58,8 +71,9 @@ func applyReverse(t *testing.T, op, xrayVersion string) (diag.Diagnostics, int32
 			http.SetCookie(w, &http.Cookie{Name: "3x-ui", Value: "sess"})
 			w.Write(okResponse(nil))
 		case "/panel/api/server/status":
+			i := min(int(statusCalls.Add(1))-1, len(xrayVersions)-1)
 			w.Write(okResponse(map[string]any{
-				"xray": map[string]any{"version": xrayVersion},
+				"xray": map[string]any{"version": xrayVersions[i]},
 			}))
 		case "/panel/api/setting/all":
 			// Probe from useSettingsAPI: return 404 → legacy /panel/xray/* paths.
@@ -96,17 +110,17 @@ func applyReverse(t *testing.T, op, xrayVersion string) (diag.Diagnostics, int32
 	if op == "create" {
 		resp := &resource.CreateResponse{State: nullState}
 		r.Create(ctx, resource.CreateRequest{Plan: plan}, resp)
-		return resp.Diagnostics, updates.Load()
+		return resp.Diagnostics, updates.Load(), statusCalls.Load()
 	}
 	resp := &resource.UpdateResponse{State: nullState}
 	r.Update(ctx, resource.UpdateRequest{Plan: plan}, resp)
-	return resp.Diagnostics, updates.Load()
+	return resp.Diagnostics, updates.Load(), statusCalls.Load()
 }
 
 func TestXrayReverse_RefusedOnCoreV26_11_9(t *testing.T) {
 	for _, op := range []string{"create", "update"} {
 		t.Run(op, func(t *testing.T) {
-			diags, updates := applyReverse(t, op, "26.11.9")
+			diags, updates, _ := applyReverse(t, op, "26.11.9")
 			if updates != 0 {
 				t.Fatalf("%s must not write the xray template, got %d update POST(s)", op, updates)
 			}
@@ -133,7 +147,7 @@ func TestXrayReverse_RefusedOnCoreV26_11_9(t *testing.T) {
 func TestXrayReverse_AllowedOnCoreV26_10_21(t *testing.T) {
 	for _, op := range []string{"create", "update"} {
 		t.Run(op, func(t *testing.T) {
-			diags, updates := applyReverse(t, op, "26.10.21")
+			diags, updates, _ := applyReverse(t, op, "26.10.21")
 			if diags.HasError() {
 				t.Fatalf("unexpected error: %v", diags)
 			}
@@ -144,12 +158,41 @@ func TestXrayReverse_AllowedOnCoreV26_10_21(t *testing.T) {
 	}
 }
 
+// TestXrayReverse_WaitsOutRestartingCore covers the panel answering "Unknown"
+// while the core restarts, e.g. after another threexui_xray_* resource in the
+// same apply rewrote the template. The guard must poll instead of failing
+// closed, and stop at the first known version.
+func TestXrayReverse_WaitsOutRestartingCore(t *testing.T) {
+	for _, op := range []string{"create", "update"} {
+		t.Run(op, func(t *testing.T) {
+			// Default attempts, short delay: the shipped budget must cover the stall.
+			setReverseVersionWait(t, xrayReverseVersionAttempts, time.Millisecond)
+			diags, updates, statusCalls := applyReverse(t, op, "Unknown", "Unknown", "26.10.21")
+			if diags.HasError() {
+				t.Fatalf("unexpected error: %v", diags)
+			}
+			if updates != 1 {
+				t.Fatalf("expected exactly one xray template update POST, got %d", updates)
+			}
+			if statusCalls != 3 {
+				t.Fatalf("expected polling to stop at the first known version (3 status calls), got %d", statusCalls)
+			}
+		})
+	}
+}
+
+// TestXrayReverse_RefusedWhenCoreVersionUnknown: "Unknown" past the polling
+// budget is still a fail-closed refusal, and nothing is written.
 func TestXrayReverse_RefusedWhenCoreVersionUnknown(t *testing.T) {
 	for _, op := range []string{"create", "update"} {
 		t.Run(op, func(t *testing.T) {
-			diags, updates := applyReverse(t, op, "Unknown")
+			setReverseVersionWait(t, 3, time.Millisecond)
+			diags, updates, statusCalls := applyReverse(t, op, "Unknown")
 			if updates != 0 {
 				t.Fatalf("%s must not write the xray template, got %d update POST(s)", op, updates)
+			}
+			if statusCalls != 3 {
+				t.Fatalf("expected the budget of 3 status calls to be exhausted, got %d", statusCalls)
 			}
 			if len(diags.Errors()) != 1 {
 				t.Fatalf("expected exactly one error diagnostic, got %v", diags)
@@ -162,5 +205,48 @@ func TestXrayReverse_RefusedWhenCoreVersionUnknown(t *testing.T) {
 				t.Fatalf("detail must state that nothing was written, got %q", diagnostic.Detail())
 			}
 		})
+	}
+}
+
+// TestXrayReverse_RefusedWhenCancelledWhileWaitingForCoreVersion: cancelling
+// the context ends the wait early; the guard still fails closed.
+func TestXrayReverse_RefusedWhenCancelledWhileWaitingForCoreVersion(t *testing.T) {
+	var statusCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/panel/api/server/status" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		statusCalls.Add(1)
+		w.Write(okResponse(map[string]any{
+			"xray": map[string]any{"version": "Unknown"},
+		}))
+	}))
+	defer srv.Close()
+
+	// Only cancellation can end the wait within the lifetime of the test.
+	setReverseVersionWait(t, 3, time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timer := time.AfterFunc(50*time.Millisecond, cancel)
+	defer timer.Stop()
+
+	var diags diag.Diagnostics
+	r := &XrayReverseResource{client: newTestClient(t, srv.URL)}
+	if !r.reverseWriteRefused(ctx, &diags) {
+		t.Fatal("a cancelled wait must fail closed")
+	}
+	if statusCalls.Load() != 1 {
+		t.Fatalf("expected no polling after cancellation, got %d status calls", statusCalls.Load())
+	}
+	if len(diags.Errors()) != 1 {
+		t.Fatalf("expected exactly one error diagnostic, got %v", diags)
+	}
+	diagnostic := diags.Errors()[0]
+	if got := diagnostic.Summary(); got != "Cannot determine the Xray-core version" {
+		t.Fatalf("unexpected summary: %q", got)
+	}
+	if !strings.Contains(diagnostic.Detail(), "context canceled") {
+		t.Fatalf("detail must carry the cancellation cause, got %q", diagnostic.Detail())
 	}
 }

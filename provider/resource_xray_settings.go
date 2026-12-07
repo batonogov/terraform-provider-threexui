@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -771,6 +773,14 @@ func (r *XrayBalancersResource) ImportState(ctx context.Context, _ resource.Impo
 // XrayReverseResource
 // ---------------------------------------------------------------------------
 
+// xrayReverseVersionAttempts is the total number of server status calls
+// reverseWriteRefused makes while the panel answers "Unknown", and
+// xrayReverseVersionDelay the pause between them. Tests shorten both.
+var (
+	xrayReverseVersionAttempts = 30
+	xrayReverseVersionDelay    = time.Second
+)
+
 var (
 	_ resource.Resource                = &XrayReverseResource{}
 	_ resource.ResourceWithImportState = &XrayReverseResource{}
@@ -864,11 +874,23 @@ func (r *XrayReverseResource) Update(ctx context.Context, req resource.UpdateReq
 // reverseWriteRefused reports whether the write must stop before it reaches
 // the panel. Xray-core v26.11.9 removed the legacy `reverse` feature: the
 // panel still accepts the template save, but the core then refuses to start
-// until the section is removed. It fails closed when the version cannot be
-// determined, because a stopped core is exactly what a leftover `reverse`
-// section causes.
+// until the section is removed.
+//
+// "Unknown" is the panel's transient answer while the core restarts (issue
+// #157), e.g. after another threexui_xray_* resource in the same apply
+// rewrote the template. The version comes from the xray binary, so a dead
+// core still reports it; the version is polled for a bounded budget and the
+// guard fails closed only when it stays unknown.
 func (r *XrayReverseResource) reverseWriteRefused(ctx context.Context, diags *diag.Diagnostics) bool {
 	version, err := r.client.GetCurrentXrayVersion(ctx)
+	for attempt := 1; errors.Is(err, ErrXrayVersionUnknown) && attempt < xrayReverseVersionAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(xrayReverseVersionDelay):
+			version, err = r.client.GetCurrentXrayVersion(ctx)
+		}
+	}
 	if err != nil {
 		diags.AddError("Cannot determine the Xray-core version", err.Error()+"; nothing was written")
 		return true
