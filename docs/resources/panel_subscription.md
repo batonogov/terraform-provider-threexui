@@ -66,7 +66,7 @@ resource "threexui_panel_subscription" "settings" {
 - `sub_listen` (Optional, String) - Listen address.
 - `sub_port` (Optional, Number) - Subscription server port.
 - `sub_path` (Optional, String) - Subscription URL path.
-- `sub_domain` (Optional, String) - Subscription domain.
+- `sub_domain` (Optional, String) - Subscription domain. Bare host name in lowercase, without scheme, port, path or trailing dot (3x-ui v3.12.0+ refuses other forms; validated at plan time on every version).
 - `sub_cert_file` (Optional, String) - TLS certificate file path.
 - `sub_key_file` (Optional, String) - TLS key file path.
 - `sub_updates` (Optional, Number) - Update interval in hours.

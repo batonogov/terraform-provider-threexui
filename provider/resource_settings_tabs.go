@@ -2,8 +2,11 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -1183,6 +1186,9 @@ func panelSubscriptionSchema() schema.Schema {
 			},
 			"sub_domain": schema.StringAttribute{
 				Optional: true, Computed: true,
+				Description: "Subscription domain. Bare host name in lowercase, without scheme, port, path or trailing dot " +
+					"(3x-ui v3.12.0+ refuses other forms; validated at plan time on every version).",
+				Validators:    []validator.String{bareHostNameValidator{}},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"sub_cert_file": schema.StringAttribute{
@@ -2132,6 +2138,9 @@ func panelGeneralSchema() schema.Schema {
 			},
 			"web_domain": schema.StringAttribute{
 				Optional: true, Computed: true,
+				Description: "Domain name. Bare host name in lowercase, without scheme, port, path or trailing dot " +
+					"(3x-ui v3.12.0+ refuses other forms; validated at plan time on every version).",
+				Validators:    []validator.String{bareHostNameValidator{}},
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"web_port": schema.Int64Attribute{
@@ -2661,6 +2670,49 @@ func flattenPanelGeneral(in map[string]any) *PanelGeneralModel {
 		m.PanelOutbound = types.StringValue(stringValue(v))
 	}
 	return m
+}
+
+// bareHostNameValidator mirrors upstream normalizeDomain (internal/web/entity/entity.go),
+// which AllSetting.CheckValid runs on every save since 3x-ui v3.12.0: it lowercases,
+// trims and strips one trailing dot, then refuses a scheme, port or path. Every settings
+// resource re-sends the merged document, so a legacy URL breaks all of them; a spelling
+// the panel rewrites ends the apply with an inconsistent result.
+type bareHostNameValidator struct{}
+
+func (bareHostNameValidator) Description(_ context.Context) string {
+	return "must be a bare, lowercase host name without scheme, port, path or trailing dot"
+}
+
+func (bareHostNameValidator) MarkdownDescription(ctx context.Context) string {
+	return bareHostNameValidator{}.Description(ctx)
+}
+
+func (bareHostNameValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	value := req.ConfigValue.ValueString()
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
+	if domain != value {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid host name",
+			fmt.Sprintf("Value %q must be a lowercase host name without surrounding spaces or a trailing dot: "+
+				"3x-ui v3.12.0+ stores it as %q, so the apply cannot round-trip.", value, domain),
+		)
+		return
+	}
+	if domain == "" || net.ParseIP(domain) != nil {
+		return // unset, or an IP literal such as "::1" whose colons are not a port
+	}
+	if strings.ContainsAny(domain, ":/@[]?#\\") || strings.IndexFunc(domain, unicode.IsSpace) >= 0 {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid host name",
+			fmt.Sprintf("Value %q must be a bare host name without scheme, port or path: "+
+				"3x-ui v3.12.0+ refuses to save it.", value),
+		)
+	}
 }
 
 // ---------------------------------------------------------------------------

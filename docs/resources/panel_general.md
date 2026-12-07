@@ -31,7 +31,7 @@ resource "threexui_panel_general" "settings" {
 ### Web Server
 
 - `web_listen` (Optional, String) - Listen address. Default is `""` (all interfaces).
-- `web_domain` (Optional, String) - Domain name. Default is `""`.
+- `web_domain` (Optional, String) - Domain name. Bare host name in lowercase, without scheme, port, path or trailing dot (3x-ui v3.12.0+ refuses other forms; validated at plan time on every version). Default is `""`.
 - `web_port` (Optional, Number) - Web panel port. Default is `2053`.
 - `web_base_path` (Optional, String) - Base URL path. Default is `/`.
 - `web_cert_file` (Optional, String) - TLS certificate file path. Default is `""`.
