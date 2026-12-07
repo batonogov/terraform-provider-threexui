@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -23,7 +25,35 @@ func getenvDefault(name, fallback string) string {
 
 func testAccProtoV6ProviderFactories() map[string]func() (tfprotov6.ProviderServer, error) {
 	return map[string]func() (tfprotov6.ProviderServer, error){
-		"threexui": providerserver.NewProtocol6WithError(New("test")()),
+		"threexui": providerserver.NewProtocol6WithError(&accConnectionReleaser{Provider: New("test")()}),
+	}
+}
+
+// accTrackClient closes the idle connections of the acceptance client built
+// before c. Steps and helpers each build a client with its own HTTP transport
+// inside the test process, and a retired transport keeps its keep-alive
+// connections for the 90s idle timeout. 3x-ui v3.12.0 closes a new connection
+// once one source address holds 256 of them
+// (3x-ui-3.12.0/internal/web/network/limit_listener.go), which failed every
+// later login with EOF.
+func accTrackClient(c *Client) {
+	if prev := accLastClient.Swap(c); prev != nil {
+		prev.httpClient.CloseIdleConnections()
+	}
+}
+
+var accLastClient atomic.Pointer[Client]
+
+// accConnectionReleaser routes each step's provider client through
+// accTrackClient.
+type accConnectionReleaser struct {
+	provider.Provider
+}
+
+func (p *accConnectionReleaser) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
+	p.Provider.Configure(ctx, req, resp)
+	if client, ok := resp.ResourceData.(*Client); ok {
+		accTrackClient(client)
 	}
 }
 
@@ -179,6 +209,7 @@ func testAccClientFromEnv() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	accTrackClient(client)
 	if err := client.Login(context.Background()); err != nil {
 		return nil, err
 	}
@@ -209,7 +240,7 @@ func testAccClientWithCredentials(username, password string) (*Client, error) {
 		}
 	}
 
-	return NewClient(ClientConfig{
+	client, err := NewClient(ClientConfig{
 		Endpoint:           endpoint,
 		BasePath:           basePath,
 		Username:           username,
@@ -217,6 +248,10 @@ func testAccClientWithCredentials(username, password string) (*Client, error) {
 		InsecureSkipVerify: insecureBool,
 		Timeout:            30 * time.Second,
 	})
+	if err == nil {
+		accTrackClient(client)
+	}
+	return client, err
 }
 
 // destroyVisibilityAttempts × destroyVisibilityBackoff is how long the

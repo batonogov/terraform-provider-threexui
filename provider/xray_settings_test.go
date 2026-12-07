@@ -2179,6 +2179,35 @@ func TestFlattenOutbounds_FreedomFinalRules(t *testing.T) {
 	}
 }
 
+// 3x-ui v3.12.0 rewrites freedom finalRules from blockDelay to delay for
+// xray-core 26.11.9, which reads the deprecated key first.
+func TestFlattenOutbounds_FreedomFinalRuleRenamedDelay(t *testing.T) {
+	data := []any{
+		map[string]any{
+			"tag":      "direct",
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"finalRules": []any{
+					map[string]any{"action": "block", "delay": "3s"},
+					map[string]any{"action": "block", "delay": "3s", "blockDelay": "5s"},
+				},
+			},
+		},
+	}
+	result := flattenXrayOutboundsToMap(data)
+	freedom := result["outbound"].([]any)[0].(map[string]any)["freedom_settings"].([]any)[0].(map[string]any)
+	finalRules, ok := freedom["final_rule"].([]any)
+	if !ok || len(finalRules) != 2 {
+		t.Fatalf("expected 2 final_rule entries, got %v", freedom["final_rule"])
+	}
+	if got := finalRules[0].(map[string]any)["block_delay"]; got != "3s" {
+		t.Fatalf("expected the renamed delay 3s, got %v", got)
+	}
+	if got := finalRules[1].(map[string]any)["block_delay"]; got != "5s" {
+		t.Fatalf("expected the deprecated blockDelay 5s to win, got %v", got)
+	}
+}
+
 func TestOutboundsVlessReverseTagRoundtrip(t *testing.T) {
 	input := map[string]any{
 		"outbound": []any{

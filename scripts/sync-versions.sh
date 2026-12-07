@@ -167,6 +167,7 @@ check_readme() {
 # ---------------------------------------------------------------------------
 get_version_guide_note() {
   case "$1" in
+    v3.12.0) echo 'Xray-core v26.11.9: the legacy `reverse` section no longer runs and unencrypted outbounds to private ranges are refused; multi-device WireGuard, a built-in MCP server and WeCom alerts are not modeled yet. See the v3.12.x notes below.' ;;
     v3.11.0) echo 'Kernel AmneziaWG and ranged client keepalive, per-client host bindings, SNI pools, host ordering, and Xray-core v26.10.21; fresh panels generate random first-user credentials.' ;;
     v3.10.2) echo 'Patch release on the v3.10.x API surface; review the v3.10.x template and protocol migrations before upgrading.' ;;
     v3.10.0) echo 'DNS/routing Lua scripts, DNS server IDs, private-CA outbound TLS, and xray-core v26.10.10 template migrations.' ;;

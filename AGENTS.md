@@ -26,7 +26,7 @@
 | `task test:unit:coverage` | CI's unit coverage, written to `coverage.out` |
 | `go test ./provider -run '^TestName$' -count=1 -v` | One unit test |
 | `task test:acc` | Full SQLite acceptance suite; Docker Compose and Terraform on PATH |
-| `THREEXUI_VERSION=v3.11.0 task test:acc:compat` | Full suite against a selected panel version |
+| `THREEXUI_VERSION=v3.12.0 task test:acc:compat` | Full suite against a selected panel version |
 | `task test:acc:postgres` | Separate PostgreSQL acceptance suite |
 | `pre-commit run --all-files` | Go checks plus Markdown/YAML/JSON and other hooks |
 
@@ -40,7 +40,7 @@
   TF_ACC=1 TF_ACC_TERRAFORM_PATH="$(command -v terraform)" \
     THREEXUI_ENDPOINT=http://localhost:2053 \
     THREEXUI_USERNAME=admin THREEXUI_PASSWORD=admin \
-    THREEXUI_VERSION=v3.11.0 \
+    THREEXUI_VERSION=v3.12.0 \
     go test ./provider -run '^TestAccInboundReality$' -count=1 -timeout 600s -v
   ```
 
@@ -62,6 +62,11 @@
   `TestStoreInboundStreamWaitsForTLS` guarding that delay.
 - Failure logs land in `artifacts/3xui-container.log`. Task defers run in reverse
   order: log capture must stay after the teardown defer so it executes first.
+- Each acceptance step and helper builds its own client inside the test process;
+  `accTrackClient` closes the previous client's idle connections. Keep it: since
+  v3.12.0 the panel closes a new connection once one source address holds 256
+  (`internal/web/network/limit_listener.go`), and without it every later login
+  fails with EOF. Never capture a suite log without a size cap.
 - New provider behavior needs direct unit tests, not just `TestAcc*` tests:
   CI uploads **unit-only** coverage. Require green CI **and** clean Codecov patch
   coverage before merge.
@@ -112,6 +117,14 @@
   centralized in `client.go`. HTTP 200 with `success:false` can mean missing data:
   nodes and host groups have different not-found helpers. Do not treat every 404
   as deletion; it can mean an unsupported API.
+- Since panel v3.12.0, login clears the session, so a CSRF token fetched before
+  it is stale; the 403 refresh in `doRequest` covers it with one extra request
+  per login. `UpdateAllSetting` writes every `AllSetting` field, zero values
+  included, so settings writes must keep merging over the panel's document.
+  Inbound `Update` keeps the stored clients unless `FromNodeSync`, and
+  `UpdateInboundClient` carries omitted WireGuard keys, devices and
+  `wgDeviceLimit` forward. Freedom final rules read `blockDelay` first, then the
+  `delay` spelling xray-core 26.11.9 migrated to.
 
 ## Terraform planning and secrets
 

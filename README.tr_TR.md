@@ -99,6 +99,7 @@ resource "threexui_inbound_client" "client_a" {
 
 | 3x-ui sürümü | Durum |
 | --- | --- |
+| v3.12.0 | Test edildi |
 | v3.11.0 | Test edildi |
 | v3.10.2 | Test edildi |
 | v3.10.0 | Test edildi |
