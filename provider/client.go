@@ -1381,18 +1381,24 @@ func (c *Client) UpdateSettings(ctx context.Context, settings map[string]any) er
 		return errors.New("settings payload is required")
 	}
 	payload := settings
+	// 3x-ui v3.12.0 returns restartXrayOnClientDepleted derived from restartXrayOnClientDisable
+	// while unset, and stores any non-nil value as explicit — echoing the merged read would pin it.
+	_, hasDepleted := settings["restartXrayOnClientDepleted"]
 	// 3x-ui v3.4.2 requires a fresh twoFactorCode on /setting/update when
 	// disabling 2FA (updateSettingForm embeds AllSetting + TwoFactorCode;
 	// the controller only verifies the code on the disable-2FA path).
 	// Older panels bind into AllSetting and ignore the extra key, so adding
 	// it when a code is configured is backward-compatible. Copy to avoid
 	// mutating the caller's map (which may feed plan/state).
-	if c.twoFactor != "" {
+	if c.twoFactor != "" || hasDepleted {
 		payload = make(map[string]any, len(settings)+1)
 		for k, v := range settings {
 			payload[k] = v
 		}
-		payload["twoFactorCode"] = c.twoFactor
+		delete(payload, "restartXrayOnClientDepleted")
+		if c.twoFactor != "" {
+			payload["twoFactorCode"] = c.twoFactor
+		}
 	}
 	return c.withSettingsFallback(ctx, func() error {
 		return c.doJSONRetryable(ctx, http.MethodPost, c.settingPath(ctx, "update"), payload, nil)

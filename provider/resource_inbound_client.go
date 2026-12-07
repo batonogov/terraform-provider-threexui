@@ -176,7 +176,7 @@ func (r *InboundClientResource) Schema(_ context.Context, _ resource.SchemaReque
 			"reverse_tag": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "VLESS reverse tag. Stored in 3x-ui as reverse.tag.",
+				Description: "VLESS reverse tag. Stored in 3x-ui as reverse.tag. Set to an empty string to remove the tag.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -881,8 +881,12 @@ func expandInboundClientFromModel(m *InboundClientResourceModel) map[string]any 
 		client["flow"] = m.Flow.ValueString()
 	}
 	if !m.ReverseTag.IsNull() && !m.ReverseTag.IsUnknown() {
+		// An omitted key keeps the stored tag since 3x-ui v3.12.0 (partial client
+		// update), so an empty tag must be sent as an explicit null to clear it.
 		if tag := m.ReverseTag.ValueString(); tag != "" {
 			client["reverse"] = map[string]any{"tag": tag}
+		} else {
+			client["reverse"] = nil
 		}
 	}
 	if !m.Auth.IsNull() && !m.Auth.IsUnknown() {

@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -1370,6 +1371,88 @@ func TestAddrOrPrefixListValidator(t *testing.T) {
 		}, resp)
 		if resp.Diagnostics.HasError() {
 			t.Errorf("%v should be skipped: %v", v, resp.Diagnostics.Errors())
+		}
+	}
+}
+
+// TestBareHostNameValidator mirrors upstream normalizeDomain (internal/web/entity/
+// entity.go), which AllSetting.CheckValid runs on every save since 3x-ui v3.12.0:
+// it lowercases, trims, strips one trailing dot and refuses a scheme, port or
+// path. A value the panel rewrites ends the apply with an inconsistent result, so
+// the validator has to reject exactly what the panel would change or refuse.
+func TestBareHostNameValidator(t *testing.T) {
+	if got := (bareHostNameValidator{}).Description(t.Context()); got == "" {
+		t.Error("Description must not be empty — it is what Terraform shows on a validation failure")
+	}
+	if got := (bareHostNameValidator{}).MarkdownDescription(t.Context()); got == "" {
+		t.Error("MarkdownDescription must not be empty")
+	}
+
+	for _, in := range []string{"", "sub.example.com", "sub-example.io", "192.168.1.10", "::1", "xn--e1afmkfd.xn--p1ai"} {
+		resp := &validator.StringResponse{}
+		bareHostNameValidator{}.ValidateString(t.Context(), validator.StringRequest{
+			Path:        path.Root("web_domain"),
+			ConfigValue: typeStringValue(in),
+		}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Errorf("%q should be valid: %v", in, resp.Diagnostics.Errors())
+		}
+	}
+
+	const (
+		bare      = "must be a bare host name without scheme, port or path"
+		canonical = "must be a lowercase host name without surrounding spaces or a trailing dot"
+	)
+	for _, tc := range []struct{ value, want string }{
+		{"https://sub.example.com", bare},
+		{"sub.example.com:2053", bare},
+		{"sub.example.com/path", bare},
+		{"user@sub.example.com", bare},
+		{"sub example.com", bare},
+		{"Sub.Example.com", canonical},
+		{"sub.example.com.", canonical},
+		{" sub.example.com", canonical},
+	} {
+		resp := &validator.StringResponse{}
+		bareHostNameValidator{}.ValidateString(t.Context(), validator.StringRequest{
+			Path:        path.Root("web_domain"),
+			ConfigValue: typeStringValue(tc.value),
+		}, resp)
+		if !resp.Diagnostics.HasError() {
+			t.Errorf("%q should be rejected", tc.value)
+			continue
+		}
+		if got := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(got, tc.want) {
+			t.Errorf("%q: diagnostic %q does not say %q", tc.value, got, tc.want)
+		}
+	}
+
+	// Null and unknown must be skipped, not rejected.
+	for _, v := range []types.String{types.StringNull(), types.StringUnknown()} {
+		resp := &validator.StringResponse{}
+		bareHostNameValidator{}.ValidateString(t.Context(), validator.StringRequest{
+			Path:        path.Root("web_domain"),
+			ConfigValue: v,
+		}, resp)
+		if resp.Diagnostics.HasError() {
+			t.Errorf("%v should be skipped: %v", v, resp.Diagnostics.Errors())
+		}
+	}
+
+	// Both attributes must carry the shared validator.
+	for name, s := range map[string]schema.Schema{"web_domain": panelGeneralSchema(), "sub_domain": panelSubscriptionSchema()} {
+		attr, ok := s.Attributes[name].(schema.StringAttribute)
+		if !ok {
+			t.Fatalf("%s missing or not a StringAttribute", name)
+		}
+		found := false
+		for _, v := range attr.Validators {
+			if _, found = v.(bareHostNameValidator); found {
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s must carry bareHostNameValidator", name)
 		}
 	}
 }

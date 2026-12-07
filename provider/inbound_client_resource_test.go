@@ -148,6 +148,44 @@ func TestInboundClientReverseTagExpandFlatten(t *testing.T) {
 	}
 }
 
+// TestExpandInboundClient_EmptyReverseTagSendsNull pins how reverse_tag reaches
+// the wire: since 3x-ui v3.12.0 an omitted key keeps the stored value on client
+// updates, so only an explicit null clears the tag.
+func TestExpandInboundClient_EmptyReverseTagSendsNull(t *testing.T) {
+	expand := func(reverseTag types.String) map[string]any {
+		return expandInboundClientFromModel(&InboundClientResourceModel{
+			Email:      types.StringValue("user@test.com"),
+			ReverseTag: reverseTag,
+		})
+	}
+
+	t.Run("empty sends null", func(t *testing.T) {
+		reverse, ok := expand(types.StringValue(""))["reverse"]
+		if !ok || reverse != nil {
+			t.Fatalf("expected reverse key with nil value, got present=%t value=%#v", ok, reverse)
+		}
+	})
+
+	t.Run("set sends tag", func(t *testing.T) {
+		got := expand(types.StringValue("rev"))["reverse"]
+		if reverse, ok := got.(map[string]any); !ok || reverse["tag"] != "rev" {
+			t.Fatalf(`expected reverse map {"tag":"rev"}, got %#v`, got)
+		}
+	})
+
+	t.Run("null is omitted", func(t *testing.T) {
+		if _, ok := expand(types.StringNull())["reverse"]; ok {
+			t.Fatal("expected reverse key omitted for null reverse_tag")
+		}
+	})
+
+	t.Run("unknown is omitted", func(t *testing.T) {
+		if _, ok := expand(types.StringUnknown())["reverse"]; ok {
+			t.Fatal("expected reverse key omitted for unknown reverse_tag")
+		}
+	})
+}
+
 func TestInboundClientGroupExpandFlatten(t *testing.T) {
 	t.Run("group set", func(t *testing.T) {
 		model := &InboundClientResourceModel{

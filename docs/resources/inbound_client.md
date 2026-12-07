@@ -104,7 +104,7 @@ Omit `external_link` to leave the panel's list untouched; set it to `[]` to clea
 - `password_wo` (Optional, String, Write-Only) - Write-only client password. Requires Terraform/OpenTofu 1.11+. Use `password_wo_version` to trigger later updates without storing the password in plan or state.
 - `password_wo_version` (Optional, Number) - Increment this value when `password_wo` changes. It can only be configured together with `password_wo`.
 - `flow` (Optional, String) - Flow control (e.g. `xtls-rprx-vision`). Leave unset when the parent `threexui_inbound` has `disable_flow = true`: the panel blanks `flow` on every client of such an inbound, so a configured value fails the apply as an inconsistent result.
-- `reverse_tag` (Optional, String) - VLESS reverse tag. Stored in 3x-ui as `reverse.tag` and available on 3x-ui v2.9.4+.
+- `reverse_tag` (Optional, String) - VLESS reverse tag. Stored in 3x-ui as `reverse.tag` and available on 3x-ui v2.9.4+. Set to an empty string to remove the tag.
 - `auth` (Optional, String, Sensitive) - Auth password for Hysteria clients. Used as client identifier instead of UUID.
 - `limit_ip` (Optional, Number) - Maximum concurrent connections.
 - `total_gb` (Optional, Number) - Traffic quota in bytes. The name mirrors the 3x-ui API field, but the API does not convert gigabytes; for example, use `10 * 1024 * 1024 * 1024` for 10 GiB.

@@ -858,3 +858,69 @@ resource "threexui_inbound_client" "host_rules" {
 		},
 	})
 }
+
+// --- Clear reverse_tag: "rev" -> "" must remove the tag instead of keeping it ---
+//
+// Regression guard: since 3x-ui v3.12.0, POST /panel/api/clients/update/:email is
+// a partial update — an omitted key keeps the stored value. Omitting reverse for
+// reverse_tag = "" left the old tag on the panel, and the read-back failed the
+// apply with an inconsistent result.
+func TestAccInboundClientReverseTagClear(t *testing.T) {
+	hostConfig := `
+resource "threexui_inbound" "revtag_host" {
+  port     = 25136
+  protocol = "vless"
+  remark   = "acc-client-revtag-host"
+  enable   = true
+  vless_settings {
+    decryption = "none"
+  }
+  stream_settings {
+    network  = "tcp"
+    security = "reality"
+    reality_settings {
+      target       = "google.com:443"
+      server_names = ["google.com"]
+    }
+  }
+}
+`
+	clientConfig := func(reverseTag string) string {
+		return `
+resource "threexui_inbound_client" "revtag" {
+  inbound_id  = threexui_inbound.revtag_host.id
+  email       = "revtag@test.com"
+  enable      = true
+  flow        = "xtls-rprx-vision"
+  reverse_tag = ` + reverseTag + `
+}
+`
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		CheckDestroy:             testAccCheckInboundClientDestroyed,
+		Steps: []resource.TestStep{
+			// Step 1: create with a tag
+			{
+				Config: testAccProviderConfig() + hostConfig + clientConfig(`"rev"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("threexui_inbound_client.revtag", "reverse_tag", "rev"),
+				),
+			},
+			// Step 2: clear the tag
+			{
+				Config: testAccProviderConfig() + hostConfig + clientConfig(`""`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("threexui_inbound_client.revtag", "reverse_tag", ""),
+				),
+			},
+			// Step 3: idempotency after the clear
+			{
+				Config:             testAccProviderConfig() + hostConfig + clientConfig(`""`),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+		},
+	})
+}

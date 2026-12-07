@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	resourcepath "github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"golang.org/x/mod/semver"
 )
 
 var xrayTemplateMu sync.Mutex
@@ -770,6 +774,14 @@ func (r *XrayBalancersResource) ImportState(ctx context.Context, _ resource.Impo
 // XrayReverseResource
 // ---------------------------------------------------------------------------
 
+// xrayReverseVersionAttempts is the total number of server status calls
+// reverseWriteRefused makes while the panel answers "Unknown", and
+// xrayReverseVersionDelay the pause between them. Tests shorten both.
+var (
+	xrayReverseVersionAttempts = 30
+	xrayReverseVersionDelay    = time.Second
+)
+
 var (
 	_ resource.Resource                = &XrayReverseResource{}
 	_ resource.ResourceWithImportState = &XrayReverseResource{}
@@ -806,6 +818,10 @@ func (r *XrayReverseResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 
+	if r.reverseWriteRefused(ctx, &resp.Diagnostics) {
+		return
+	}
+
 	input := expandXrayReverse(&plan)
 	desired := buildXrayReverseJSON(input)
 	xrayApplyTyped(ctx, desired, &resp.Diagnostics, r.client, xraySectionReverse)
@@ -837,6 +853,10 @@ func (r *XrayReverseResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
+	if r.reverseWriteRefused(ctx, &resp.Diagnostics) {
+		return
+	}
+
 	input := expandXrayReverse(&plan)
 	desired := buildXrayReverseJSON(input)
 	xrayApplyTyped(ctx, desired, &resp.Diagnostics, r.client, xraySectionReverse)
@@ -850,6 +870,50 @@ func (r *XrayReverseResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 	state := flattenXrayReverse(flat)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// reverseWriteRefused reports whether the write must stop before it reaches
+// the panel. Xray-core v26.11.9 removed the legacy `reverse` feature: the
+// panel still accepts the template save, but the core then refuses to start
+// until the section is removed.
+//
+// "Unknown" is the panel's transient answer while the core restarts (issue
+// #157), e.g. after another threexui_xray_* resource in the same apply
+// rewrote the template. The version comes from the xray binary, so a dead
+// core still reports it; the version is polled for a bounded budget and the
+// guard fails closed only when it stays unknown.
+func (r *XrayReverseResource) reverseWriteRefused(ctx context.Context, diags *diag.Diagnostics) bool {
+	version, err := r.client.GetCurrentXrayVersion(ctx)
+	for attempt := 1; errors.Is(err, ErrXrayVersionUnknown) && attempt < xrayReverseVersionAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(xrayReverseVersionDelay):
+			version, err = r.client.GetCurrentXrayVersion(ctx)
+		}
+	}
+	if err != nil {
+		diags.AddError("Cannot determine the Xray-core version", err.Error()+"; nothing was written")
+		return true
+	}
+	// Compare the release part: a pre-release of v26.11.9 sorts below it.
+	release, _, _ := strings.Cut(version, "-")
+	if !semver.IsValid(release) {
+		diags.AddError("Cannot determine the Xray-core version",
+			fmt.Sprintf("unrecognized Xray-core version %q; nothing was written", version))
+		return true
+	}
+	if semver.Compare(release, "v26.11.9") < 0 {
+		return false
+	}
+	diags.AddError(
+		"Legacy reverse is removed in Xray-core v26.11.9",
+		fmt.Sprintf("The panel runs Xray-core %s, which refuses the `reverse` section and does not start; "+
+			"remove `threexui_xray_reverse` from the configuration and use `reverse_tag` on "+
+			"`threexui_inbound_client` and `threexui_xray_outbounds.vless_settings` instead; "+
+			"nothing was written.", version),
+	)
+	return true
 }
 
 func (r *XrayReverseResource) Delete(ctx context.Context, _ resource.DeleteRequest, resp *resource.DeleteResponse) {
