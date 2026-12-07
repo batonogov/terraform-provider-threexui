@@ -38,7 +38,7 @@ func (d *XrayConfigDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 			"json": schema.StringAttribute{
 				Computed:    true,
 				Sensitive:   true,
-				Description: "Current Xray template configuration as a JSON string. Marked Sensitive because the payload includes outbound credentials (Shadowsocks/Trojan/SOCKS/HTTP passwords, VLESS/VMess UUIDs, WireGuard secretKey, Reality privateKey) and inbound client identifiers.",
+				Description: "Generated Xray configuration as a JSON string. It is built from the template on every request and is not the stored template: 3x-ui v3.12.0+ adds a placeholder user to a clientless Shadowsocks 2022 inbound. Marked Sensitive because the payload includes outbound credentials (Shadowsocks/Trojan/SOCKS/HTTP passwords, VLESS/VMess UUIDs, WireGuard secretKey, Reality privateKey) and inbound client identifiers.",
 			},
 		},
 	}

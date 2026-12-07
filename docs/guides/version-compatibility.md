@@ -59,17 +59,19 @@ The compatibility matrix tests the provider's existing resources on v3.12.0. `th
 
 - Multi-device WireGuard (`wireguardDevices` and `wgDeviceLimit` on a client). Peers stay on `threexui_inbound`, and a peer edit that omits the devices keeps them.
 - The inbound `preserveClientTraffic` switch, which keeps client usage when a scheduled inbound reset runs. An inbound update keeps the stored value.
-- New panel settings: the WeCom bot (`wechat*`), `mcpEnable`, `publicIpRefreshMinutes`, `publicIpv4Override`, `publicIpv6Detect`, `publicIpv6Override`, `networkTrafficMode`, `networkTrafficInterface`, `nodeTrafficFetchTimeout`, `restartXrayOnClientDepleted`, `externalTrafficInformInterval`, `subHwidRejectWithConfig`, `subRateLimitEnable` and `subRateLimit`. Panel settings resources merge their fields into the panel's current settings document, so values configured elsewhere are kept.
+- New panel settings: the WeCom bot (`wechat*`), `mcpEnable`, `publicIpRefreshMinutes`, `publicIpv4Override`, `publicIpv6Detect`, `publicIpv6Override`, `networkTrafficMode`, `networkTrafficInterface`, `nodeTrafficFetchTimeout`, `restartXrayOnClientDepleted`, `externalTrafficInformInterval`, `subHwidRejectWithConfig`, `subRateLimitEnable` and `subRateLimit`. Panel settings resources merge their fields into the panel's current settings document, so values configured elsewhere are kept. `restartXrayOnClientDepleted` is never written: until it is set in the panel, it keeps following `restart_xray_on_client_disable`.
 - XHTTP `downloadSettings` and `h2Params` on inbounds, and `logLevel` on freedom final rules. Do not set them on resources managed with the typed inbound and outbound resources: a write rebuilds the section and removes them.
-- REALITY spare targets (`/panel/api/realityWatch`), client change history, HWID device bans and per-group host rules.
+- REALITY spare targets (`/panel/api/realityWatch`), client change history, HWID device bans and per-group host rules. Do not enable REALITY spare targets on an inbound managed by `threexui_inbound`: a target switch rewrites `target` and collapses `server_names` to one host, and the next apply reverts that switch.
 
 Before upgrading a managed panel:
 
-- Remove the legacy `reverse` section from the Xray template first, and take `threexui_xray_reverse` out of your configuration. The bundled Xray-core v26.11.9 removed the legacy reverse feature, refuses to start with it and the panel does not migrate it. Use `reverse_tag` on `threexui_inbound_client` and `vless_settings` instead.
+- Remove the legacy `reverse` section from the Xray template first, and take `threexui_xray_reverse` out of your configuration. The bundled Xray-core v26.11.9 removed the legacy reverse feature, refuses to start with it and the panel does not migrate it. Use `reverse_tag` on `threexui_inbound_client` and `vless_settings` instead. The provider refuses to create or update `threexui_xray_reverse` on Xray-core v26.11.9 or later.
 - Xray-core v26.10.29 and later refuse an unencrypted VLESS or Trojan outbound whose server is in `100.64.0.0/10`, `198.18.0.0/15` or another non-RFC 1918 private range. With such an outbound in the Xray template the core does not start; add encryption or change the address first.
 - The same core stops at startup on a scheduled geodata section with a file that is not a `.dat`, more than 100 assets, a cron it cannot parse or an `@every` interval under one minute.
-- The panel rewrites freedom final rules once: `blockDelay` becomes `delay`. The provider reads both spellings into `final_rule.block_delay`; refresh state after the upgrade.
-- `webDomain` and `subDomain` must be bare host names. A scheme, port or path is now refused.
+- The panel validates the whole Xray template on every save in v3.12.0. While the template carries a refused outbound or geodata section, every write of the typed `threexui_xray_*` resources re-sends the template and fails with the panel's error, so fix the template in the panel before the first apply.
+- The panel rewrites freedom final rules once: `blockDelay` becomes `delay`. The provider reads both spellings into `final_rule.block_delay`; refresh state after the upgrade. `block_delay` is valid only on `action = "block"` rules: the same rewrite deletes it from other rules, and Xray-core v26.11.9 rejects a template where a non-block rule carries it, so every `threexui_xray_outbounds` write then fails with `xray core rejects outbound`.
+- `webDomain` and `subDomain` must be lowercase bare host names without a trailing dot. A scheme, port, path or inner space is refused on every settings save, so each panel settings apply fails until `web_domain` and `sub_domain` are fixed. The provider validates both at plan time.
+- Inbound saves refuse more than before: VLESS `fallbacks` together with a `decryption` other than `none`, `env:` references in `listen`, `settings`, `stream_settings` or `sniffing`, and TUIC `max_idle_time` or `authentication_timeout` above 86400 seconds. The provider has no plan-time check for these; the apply fails with the panel's message.
 - Every admin session is invalidated once, and each login now starts a fresh session. The provider logs in again on its own.
 
 Upstream details: [v3.12.0 release](https://github.com/MHSanaei/3x-ui/releases/tag/v3.12.0).
@@ -183,7 +185,7 @@ Current version gates:
 - **v3.8.0+**: `threexui_sub_balancer` `member_weights` (v3.7.x discards them, so the provider fails the apply instead of storing a balancer without them); Hysteria `masquerade.x_forwarded` takes effect (older xray-core ignores it), and a salamander `final_mask` with `packetSize` is exported as the `gecko` share-link variant.
 - **v3.10.0+**: the panel rejects a salamander `final_mask` password shorter than 4 bytes on save; the provider checks it at plan time on every version.
 - **v3.11.0+**: `node_down_threshold`, `sub_host_sort_mode`, `sub_clash_remote_dns`, host-group SNI pools/CIDR counts, client host bindings, AmneziaWG kernel mode and keepalive ranges, and node `unavailable_metrics`.
-- **v3.12.0+**: freedom `final_rule.block_delay` also reads the `delay` spelling the panel migrates to; `threexui_xray_reverse` is refused by the bundled Xray-core, so its acceptance test runs only on older panels.
+- **v3.12.0+**: freedom `final_rule.block_delay` also reads the `delay` spelling the panel migrates to; `threexui_xray_reverse` refuses Create and Update on Xray-core v26.11.9 and later, so its acceptance test runs only on older panels. `web_domain` and `sub_domain` must be lowercase bare host names (validated at plan time on every version).
 
 Tests without `requireMinVersion` run on all supported versions (v3.3.0+).
 

@@ -204,7 +204,7 @@ Each outbound should have exactly one `*_settings` block matching its `protocol`
 - `network` (String, Optional) - Network selector, for example `tcp`, `udp`, or `tcp,udp`.
 - `port` (String, Optional) - Port or port range.
 - `ip` (List of String, Optional) - IP/CIDR/geosite entries.
-- `block_delay` (String, Optional) - Block delay value stored as `blockDelay` in 3x-ui.
+- `block_delay` (String, Optional) - Block delay for `action = "block"` rules. Stored as `blockDelay`; 3x-ui v3.12.0+ rewrites it to `delay` and the provider reads both spellings. Xray-core v26.11.9 rejects it on any other action.
 
 ##### fragment (Block, Optional, Max: 1)
 

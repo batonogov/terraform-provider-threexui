@@ -64,7 +64,8 @@
   order: log capture must stay after the teardown defer so it executes first.
 - Each acceptance step and helper builds its own client inside the test process;
   `accTrackClient` closes the previous client's idle connections. Keep it: since
-  v3.12.0 the panel closes a new connection once one source address holds 256
+  v3.12.0 the panel closes a new connection once one non-loopback source address
+  holds 256 (2048 in total; loopback is exempt)
   (`internal/web/network/limit_listener.go`), and without it every later login
   fails with EOF. Never capture a suite log without a size cap.
 - New provider behavior needs direct unit tests, not just `TestAcc*` tests:
@@ -117,14 +118,21 @@
   centralized in `client.go`. HTTP 200 with `success:false` can mean missing data:
   nodes and host groups have different not-found helpers. Do not treat every 404
   as deletion; it can mean an unsupported API.
-- Since panel v3.12.0, login clears the session, so a CSRF token fetched before
-  it is stale; the 403 refresh in `doRequest` covers it with one extra request
-  per login. `UpdateAllSetting` writes every `AllSetting` field, zero values
-  included, so settings writes must keep merging over the panel's document.
-  Inbound `Update` keeps the stored clients unless `FromNodeSync`, and
+- `UpdateAllSetting` writes every `AllSetting` field, zero values included, so
+  settings writes must keep merging over the panel's document. The one key never
+  to write back is `restartXrayOnClientDepleted`: v3.12.0 serves it derived from
+  `restartXrayOnClientDisable`, and storing it cuts that inheritance.
   `UpdateInboundClient` carries omitted WireGuard keys, devices and
-  `wgDeviceLimit` forward. Freedom final rules read `blockDelay` first, then the
-  `delay` spelling xray-core 26.11.9 migrated to.
+  `wgDeviceLimit` forward.
+- Panel v3.12.0 traps: login clears the session, so a CSRF token fetched before
+  it is stale (the 403 refresh in `doRequest` covers it, one extra request per
+  login); `POST /panel/api/clients/update/:email` is a partial update where an
+  omitted key keeps the stored value, so a cleared field needs an explicit null
+  (`reverse_tag`); `webDomain` and `subDomain` must be lowercase bare host names
+  (validated at plan time); freedom final rules read `blockDelay` first, then the
+  `delay` spelling xray-core 26.11.9 migrated to, and `block_delay` belongs only
+  on `action = "block"` rules; Xray-core 26.11.9 removed legacy `reverse`, so
+  `threexui_xray_reverse` Create/Update refuse on that core and newer.
 
 ## Terraform planning and secrets
 
