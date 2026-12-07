@@ -13,6 +13,7 @@ import (
 	resourcepath "github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"golang.org/x/mod/semver"
 )
 
 var xrayTemplateMu sync.Mutex
@@ -806,6 +807,10 @@ func (r *XrayReverseResource) Create(ctx context.Context, req resource.CreateReq
 		return
 	}
 
+	if r.reverseWriteRefused(ctx, &resp.Diagnostics) {
+		return
+	}
+
 	input := expandXrayReverse(&plan)
 	desired := buildXrayReverseJSON(input)
 	xrayApplyTyped(ctx, desired, &resp.Diagnostics, r.client, xraySectionReverse)
@@ -837,6 +842,10 @@ func (r *XrayReverseResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
+	if r.reverseWriteRefused(ctx, &resp.Diagnostics) {
+		return
+	}
+
 	input := expandXrayReverse(&plan)
 	desired := buildXrayReverseJSON(input)
 	xrayApplyTyped(ctx, desired, &resp.Diagnostics, r.client, xraySectionReverse)
@@ -850,6 +859,31 @@ func (r *XrayReverseResource) Update(ctx context.Context, req resource.UpdateReq
 	}
 	state := flattenXrayReverse(flat)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// reverseWriteRefused reports whether the write must stop before it reaches
+// the panel. Xray-core v26.11.9 removed the legacy `reverse` feature: the
+// panel still accepts the template save, but the core then refuses to start
+// until the section is removed. It fails closed when the version cannot be
+// determined, because a stopped core is exactly what a leftover `reverse`
+// section causes.
+func (r *XrayReverseResource) reverseWriteRefused(ctx context.Context, diags *diag.Diagnostics) bool {
+	version, err := r.client.GetCurrentXrayVersion(ctx)
+	if err != nil {
+		diags.AddError("Cannot determine the Xray-core version", err.Error()+"; nothing was written")
+		return true
+	}
+	if !semver.IsValid(version) || semver.Compare(version, "v26.11.9") < 0 {
+		return false
+	}
+	diags.AddError(
+		"Legacy reverse is removed in Xray-core v26.11.9",
+		fmt.Sprintf("The panel runs Xray-core %s, which refuses the `reverse` section and does not start; "+
+			"remove `threexui_xray_reverse` from the configuration and use `reverse_tag` on "+
+			"`threexui_inbound_client` and `threexui_xray_outbounds.vless_settings` instead; "+
+			"nothing was written.", version),
+	)
+	return true
 }
 
 func (r *XrayReverseResource) Delete(ctx context.Context, _ resource.DeleteRequest, resp *resource.DeleteResponse) {

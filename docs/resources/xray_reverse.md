@@ -11,7 +11,7 @@ Manages the reverse proxy section of the Xray template configuration. Uses a **s
 
 This is a singleton resource. Deleting this resource only removes it from Terraform state; it does not reset the reverse proxy configuration.
 
-> **Compatibility note:** 3x-ui v2.9.4 removed the legacy reverse settings UI page. Keep this resource for legacy panels and existing Xray template imports. For v2.9.4+ VLESS reverse configuration, prefer `reverse_tag` on `threexui_inbound_client` and `threexui_xray_outbounds.vless_settings`. Do not apply this resource to 3x-ui v3.12.0 or later: its bundled Xray-core v26.11.9 removed the legacy reverse feature, so the core stops until the `reverse` section is removed from the template.
+> **Compatibility note:** 3x-ui v2.9.4 removed the legacy reverse settings UI page. Keep this resource for legacy panels and existing Xray template imports. For v2.9.4+ VLESS reverse configuration, prefer `reverse_tag` on `threexui_inbound_client` and `threexui_xray_outbounds.vless_settings`. Do not apply this resource to 3x-ui v3.12.0 or later: its bundled Xray-core v26.11.9 removed the legacy reverse feature, so the core stops until the `reverse` section is removed from the template. The provider refuses to create or update the resource on Xray-core v26.11.9 or later.
 
 ## Example Usage
 
