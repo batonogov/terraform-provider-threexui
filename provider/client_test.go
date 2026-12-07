@@ -864,6 +864,52 @@ func TestUpdateSettingsSendsTwoFactorCodeNoMutation(t *testing.T) {
 	}
 }
 
+// TestUpdateSettingsDropsRestartXrayOnClientDepleted verifies the settings write
+// never echoes restartXrayOnClientDepleted. 3x-ui v3.12.0 fills that key on read
+// with a copy of restartXrayOnClientDisable while the stored key is empty, and
+// stores any non-nil value as explicit — so echoing it pins the switch and it
+// stops following restart_xray_on_client_disable.
+func TestUpdateSettingsDropsRestartXrayOnClientDepleted(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/panel/api/setting/all":
+			w.WriteHeader(http.StatusNotFound)
+		case "/panel/setting/update":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			got = body
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := newTestClient(t, srv.URL)
+	// A v3.12.0 read merged with what the provider wants, as the resources send it.
+	settings := mergeSettings(
+		map[string]any{"restartXrayOnClientDepleted": true, "mcpEnable": "true"},
+		map[string]any{"tgBotToken": "x"},
+	)
+	if err := client.UpdateSettings(context.Background(), settings); err != nil {
+		t.Fatalf("UpdateSettings error: %v", err)
+	}
+	if _, echoed := got["restartXrayOnClientDepleted"]; echoed {
+		t.Fatalf("expected restartXrayOnClientDepleted left out of the payload, got: %v", got["restartXrayOnClientDepleted"])
+	}
+	if got["mcpEnable"] != "true" {
+		t.Fatalf("expected mcpEnable preserved in payload, got: %v", got["mcpEnable"])
+	}
+	if got["tgBotToken"] != "x" {
+		t.Fatalf("expected tgBotToken in payload, got: %v", got["tgBotToken"])
+	}
+	// Caller's map must NOT be mutated (it may feed plan/state).
+	if v, kept := settings["restartXrayOnClientDepleted"]; !kept || v != true {
+		t.Fatalf("caller settings map was mutated: %v", settings)
+	}
+}
+
 func TestUpdateInboundRetryRespectsCtxCancel(t *testing.T) {
 	// Context cancellation during the backoff must short-circuit the retry,
 	// not block the caller.
