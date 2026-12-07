@@ -122,6 +122,7 @@ func freedomSettingsBlock() schema.ListNestedBlock {
 							},
 							"block_delay": schema.StringAttribute{
 								Optional: true, Computed: true,
+								Description: "Block delay for `action = \"block\"` rules. Stored as `blockDelay`; 3x-ui v3.12.0+ rewrites it to `delay` and the provider reads both spellings. Xray-core v26.11.9 rejects it on any other action.",
 								PlanModifiers: []planmodifier.String{
 									stringplanmodifier.UseStateForUnknown(),
 								},
