@@ -1,7 +1,7 @@
 {
-  "default_version": "1.17.2",
+  "default_version": "1.17.3",
   "versions": [
     "1.16.7",
-    "1.17.2"
+    "1.17.3"
   ]
 }
