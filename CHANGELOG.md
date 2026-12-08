@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.35.0](https://github.com/batonogov/terraform-provider-threexui/compare/v3.34.1...v3.35.0) (2026-12-08)
+
+
+### Features
+
+* add 3x-ui v3.12.0 support ([#521](https://github.com/batonogov/terraform-provider-threexui/issues/521)) ([8df27f2](https://github.com/batonogov/terraform-provider-threexui/commit/8df27f2bbeea39400b953d8ed04a724ca5b060c8))
+
+
+### Bug Fixes
+
+* close the 3x-ui v3.12.0 review gaps from [#521](https://github.com/batonogov/terraform-provider-threexui/issues/521) ([#523](https://github.com/batonogov/terraform-provider-threexui/issues/523)) ([0790f80](https://github.com/batonogov/terraform-provider-threexui/commit/0790f8098c56ac8aff90a4cf4a59456b02455389))
+
 ## [3.34.1](https://github.com/batonogov/terraform-provider-threexui/compare/v3.34.0...v3.34.1) (2026-11-25)
 
 
